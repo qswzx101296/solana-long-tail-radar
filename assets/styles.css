@@ -124,4 +124,5 @@ canvas.spark { width: 84px; height: 28px; display: block; margin-left: auto; }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
 }
 .footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); }
+.footer a { color: var(--accent); }
 .status-line { min-height: 1.2em; }
