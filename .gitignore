@@ -1,0 +1,11 @@
+# Secrets — the CoinGecko API key lives in .env (read by server.js only). Never commit it.
+.env
+.env.*
+
+# Local noise
+.DS_Store
+*.log
+node_modules/
+
+# Local browser config (copy js/config.example.js to override; app has built-in defaults)
+js/config.js

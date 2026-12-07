@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solana Long-Tail Radar</title>
+<meta name="description" content="Surface long-tail Solana-ecosystem tokens with CoinGecko market data and Solana on-chain enrichment.">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">◎</div>
+    <div>
+      <h1>Solana Long-Tail Radar</h1>
+      <p class="tagline">Long-tail Solana tokens, ranked by heat — CoinGecko market data × Solana on-chain supply.</p>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <span id="data-badge" class="badge badge-sample" role="status">sample data — start the proxy with an API key for live data</span>
+    <button id="refresh-btn" type="button">↻ Refresh</button>
+  </div>
+</header>
+
+<section class="trending" aria-label="Trending">
+  <h2>Trending now <span class="hint">(CoinGecko /search/trending)</span></h2>
+  <div id="trending-strip" class="trending-strip"></div>
+</section>
+
+<section class="controls" aria-label="Filters">
+  <div class="control">
+    <label for="search">Search</label>
+    <input id="search" type="search" placeholder="Name or symbol…">
+  </div>
+  <div class="control">
+    <label for="rank-beyond">Long-tail rank</label>
+    <select id="rank-beyond">
+      <option value="100" selected>Beyond top 100</option>
+      <option value="50">Beyond top 50</option>
+      <option value="200">Beyond top 200</option>
+      <option value="500">Beyond top 500</option>
+      <option value="">All ranks</option>
+    </select>
+  </div>
+  <div class="control">
+    <label for="mcap-ceiling">Market-cap ceiling</label>
+    <select id="mcap-ceiling">
+      <option value="" selected>No ceiling</option>
+      <option value="1000000000">≤ $1B</option>
+      <option value="500000000">≤ $500M</option>
+      <option value="100000000">≤ $100M</option>
+      <option value="10000000">≤ $10M</option>
+    </select>
+  </div>
+  <div class="control">
+    <label for="min-vol-ratio">Min vol / mcap</label>
+    <select id="min-vol-ratio">
+      <option value="" selected>Any</option>
+      <option value="0.01">≥ 0.01×</option>
+      <option value="0.05">≥ 0.05×</option>
+      <option value="0.1">≥ 0.10×</option>
+      <option value="0.25">≥ 0.25×</option>
+    </select>
+  </div>
+  <div class="control">
+    <label for="direction">24h direction</label>
+    <select id="direction">
+      <option value="all" selected>All</option>
+      <option value="gainers">Gainers</option>
+      <option value="losers">Losers</option>
+    </select>
+  </div>
+  <div class="control">
+    <label for="sort">Sort by</label>
+    <select id="sort">
+      <option value="market_cap" selected>Market cap</option>
+      <option value="total_volume">24h volume</option>
+      <option value="price_change_percentage_24h">24h change</option>
+      <option value="vol_ratio">Vol / mcap</option>
+      <option value="market_cap_rank">Rank</option>
+      <option value="current_price">Price</option>
+    </select>
+  </div>
+  <div class="control view-toggle">
+    <label>View</label>
+    <div class="toggle-group" role="group" aria-label="View mode">
+      <button id="view-table" type="button" class="toggle active">Table</button>
+      <button id="view-cards" type="button" class="toggle">Cards</button>
+    </div>
+  </div>
+</section>
+
+<main class="layout">
+  <section class="results" aria-label="Tokens">
+    <p id="result-count" class="result-count" role="status"></p>
+    <div id="table-wrap" class="table-wrap">
+      <table id="token-table">
+        <thead>
+          <tr>
+            <th>#</th><th>Token</th><th>Price</th><th>24h</th><th>Market cap</th>
+            <th>24h volume</th><th>Vol/Mcap</th><th>7d</th>
+          </tr>
+        </thead>
+        <tbody id="token-rows"></tbody>
+      </table>
+    </div>
+    <div id="cards-wrap" class="cards-wrap" hidden></div>
+    <p id="empty-state" class="empty" hidden>No tokens match these filters. Loosen the rank or ceiling filter.</p>
+  </section>
+
+  <aside id="detail" class="detail" aria-label="Token detail">
+    <h2>Token detail</h2>
+    <p class="hint">Select a token to see its Solana mint and on-chain supply.</p>
+    <div id="detail-body"></div>
+  </aside>
+</main>
+
+<section class="recap" aria-label="Daily recap">
+  <div class="recap-head">
+    <h2>Daily recap <span class="hint">(markdown, from current filters)</span></h2>
+    <div class="recap-actions">
+      <button id="recap-generate" type="button">Generate recap</button>
+      <button id="recap-copy" type="button" disabled>Copy</button>
+      <button id="recap-download" type="button" disabled>Download .md</button>
+    </div>
+  </div>
+  <textarea id="recap-output" rows="14" readonly placeholder="Generate a recap to preview it here…"></textarea>
+</section>
+
+<footer class="footer">
+  <p>Market data: CoinGecko API (<code>/coins/markets</code>, <code>/search/trending</code>, <code>/coins/{id}</code>).
+     On-chain: Solana JSON-RPC <code>getTokenSupply</code>. Not financial advice.</p>
+  <p id="status-line" class="status-line" role="status"></p>
+</footer>
+
+<script src="js/config.js"></script>
+<script src="js/logic.js"></script>
+<script src="js/sample-data.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
