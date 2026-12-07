@@ -5,7 +5,8 @@ top-100 headlines — using CoinGecko market data, enriched with live Solana on-
 token supply. Built for the CoinGecko × Superteam **Long Tail** hackathon
 (Analytics, Data & Media track).
 
-![Dashboard (live data)](screenshots/dashboard-live.png)
+Data provided by [CoinGecko](https://www.coingecko.com). On-chain supply data is
+read from Solana mainnet JSON-RPC.
 
 ## What it does
 
@@ -33,34 +34,36 @@ token supply. Built for the CoinGecko × Superteam **Long Tail** hackathon
 |---|---|
 | ![Cards](screenshots/cards-live.png) | ![Recap](screenshots/recap-live.png) |
 
-Sample-data fallback (no key / proxy down):
-
-![Sample mode](screenshots/dashboard-sample.png)
+Sample-data fallback (no key / proxy down) is badged in the UI; see
+`screenshots/dashboard-sample.png` in the repository.
 
 ## Architecture — the API key never reaches the browser
 
 CoinGecko's terms require the API key to stay out of front-end code and public
-repos. This project therefore ships a tiny **local proxy** (`server.js`, Node
-stdlib only, zero dependencies):
+repos. This project therefore keeps the key **server-side only**: locally in
+`server.js` (Node stdlib only, zero dependencies) and in production in Vercel
+serverless functions under `/api`. Both use the shared whitelist/cache logic in
+`lib/proxy-core.js`:
 
 ```
 Browser (static app, no key, no key header)
-   │  GET /api/coins/markets?...        POST /rpc (getTokenSupply)
+   │  GET /api/coins/markets?...        POST /api/rpc (getTokenSupply)
    ▼
-server.js  (local proxy, reads COINGECKO_API_KEY from .env)
-   │  adds x-cg-pro-api-key server-side · 60s in-memory cache
+server.js locally · Vercel /api functions in production
+   │  reads COINGECKO_API_KEY from server env · adds x-cg-pro-api-key
+   │  whitelisted routes/queries only · ~60s cache
    ▼
 CoinGecko Pro API (pro-api.coingecko.com) · Solana RPC (api.mainnet-beta.solana.com)
 ```
 
-- The browser only ever calls same-origin `/api/*` and `/rpc`.
-- Responses are cached for 60 seconds (`x-radar-cache: hit/miss`) to respect
-  rate limits.
+- The browser only ever calls same-origin `/api/*` (including `/api/rpc`).
+- Responses are cached for about 60 seconds (`Cache-Control: s-maxage=60` plus
+  `x-radar-cache: hit/miss`) to respect rate limits.
 - If the proxy or key is unavailable, the app falls back to bundled sample data
   and shows a visible **“sample data — start the proxy with an API key for live
   data”** badge. Sample mode is for development only; the demo runs live.
 
-## CoinGecko endpoints used
+## How Coingecko API is used
 
 | Endpoint | Used for |
 |---|---|
@@ -71,23 +74,30 @@ CoinGecko Pro API (pro-api.coingecko.com) · Solana RPC (api.mainnet-beta.solana
 
 Plan support: Analyst/Pro (`pro-api.coingecko.com` + `x-cg-pro-api-key`) by
 default; set `COINGECKO_PLAN=demo` for the demo host/header. The switch is
-server-side only.
+server-side only. The proxy whitelists only the routes and query parameters in
+the table above; anything else is rejected before an upstream request is made.
 
-## Solana RPC usage
+## How Solana is used
 
-`getTokenSupply` (JSON-RPC 2.0) against Solana mainnet, proxied via `POST /rpc`
-(with a direct-RPC fallback in the browser if the proxy is absent). The detail
-panel shows the mint, UI supply, and decimals; RPC failures degrade gracefully
-to a status message without breaking market data.
+Solana is used for live on-chain enrichment of the selected token. After
+CoinGecko `/coins/{id}` returns `platforms.solana`, the app calls
+`getTokenSupply` (JSON-RPC 2.0) against Solana mainnet, proxied via
+`POST /api/rpc` (the local server also accepts `POST /rpc`; the browser keeps a
+direct-RPC fallback if the proxy is absent). The RPC proxy accepts only
+`getTokenSupply` for a single mint address. The detail panel shows the mint, UI
+supply, and decimals; RPC failures degrade gracefully to a status message
+without breaking market data.
 
 ## Run locally
 
 Requirements: Node.js ≥ 18 (stdlib only — nothing to install).
 
 ```bash
-# 1. Put your key in .env (never commit it — .env is gitignored)
-#    In this workspace layout the server also reads ../.env
-printf 'COINGECKO_API_KEY=your_key_here\n' > .env
+# 1. Create .env from the template and replace the placeholder key
+#    (never commit .env — it is gitignored; in this workspace layout the
+#    server also reads ../.env)
+cp .env.example .env
+# edit .env: COINGECKO_API_KEY=your_key_here -> your real key
 
 # 2. Start the proxy + static server
 node server.js            # http://localhost:8787  (PORT=xxxx to change)
@@ -101,10 +111,25 @@ Useful URLs: `/?token=raydium` (open a token detail), `/?view=cards`,
 No key handy? `node server.js` still runs — the UI switches to badged sample
 data so you can develop offline.
 
+## Deployment (Vercel)
+
+The public demo is deployed on Vercel's free tier from this GitHub repository:
+the static front end is served as-is, and the files in `/api` run as serverless
+functions (`/api/ping`, `/api/coins/markets`, `/api/search/trending`,
+`/api/coins/{id}`, `/api/rpc`). To reproduce the deployment:
+
+1. Import this repository into Vercel (framework preset: Other; no build
+   command; root directory: repository root).
+2. Add the project environment variable `COINGECKO_API_KEY` (Production and
+   Preview). Optionally set `COINGECKO_PLAN=analyst`.
+3. Deploy. The functions inject `x-cg-pro-api-key` server-side from the
+   environment variable; the key is never shipped to the browser.
+
 ## Tests
 
 ```bash
 node tests/logic.test.js   # filter / sort / sparkline / recap / format logic
+node tests/proxy.test.js   # proxy whitelist / key injection / cache / RPC guard
 ```
 
 ## Project layout
@@ -117,13 +142,18 @@ js/app.js             Data loading (via proxy), rendering, detail panel, recap U
 js/sample-data.js     Development fallback data (CoinGecko-shaped)
 js/config.example.js  Browser config template — NO secrets (apiBase, RPC URL);
                       copy to js/config.js (gitignored) to override — built-in defaults apply otherwise
-server.js             Static server + CoinGecko/Solana proxy (key from .env)
-tests/logic.test.js   Node test suite
+server.js             Local static server + CoinGecko/Solana proxy (key from .env)
+lib/proxy-core.js     Shared server-side proxy: whitelist, key injection, cache, RPC guard
+api/                  Vercel serverless functions (ping, markets, trending, coin, rpc)
+.env.example          Environment template — placeholder only, no real key
+tests/logic.test.js   Node test suite (UI logic)
+tests/proxy.test.js   Node test suite (proxy whitelist/cache/RPC)
 screenshots/          Live + sample screenshots
 ```
 
 ## Data notes
 
-- Market data by CoinGecko; on-chain supply by Solana JSON-RPC. Not financial advice.
+- Data provided by [CoinGecko](https://www.coingecko.com); on-chain supply by
+  Solana JSON-RPC. Not financial advice.
 - Sample data is illustrative (deterministically generated, CoinGecko-shaped) and
   is always badged in the UI; it is never presented as live market data.

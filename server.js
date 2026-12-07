@@ -1,22 +1,23 @@
-/* Solana Long-Tail Radar — local static server + CoinGecko proxy.
-   Node stdlib only. The CoinGecko API key lives ONLY here (server-side, from .env);
+/* Solana Long-Tail Radar — local static server + CoinGecko/Solana proxy.
+   Node stdlib only. The CoinGecko API key lives ONLY server-side (from .env);
    browser code never sees it. Run: node server.js  (PORT env optional, default 8787)
 
    Env lookup order for COINGECKO_API_KEY:
      1. process.env.COINGECKO_API_KEY
      2. ../.env  (~/workspace/superteam/coingecko/.env in this workspace layout)
-     3. ./.env   (project root)
-   Optional: COINGECKO_PLAN=analyst|demo (default analyst), PORT, CACHE_TTL_MS. */
+     3. ./.env   (project root; copy .env.example to .env)
+   Optional: COINGECKO_PLAN=analyst|demo (default analyst), PORT, CACHE_TTL_MS.
+   The /api routes are the same whitelisted handlers used by the Vercel
+   serverless functions in /api (shared logic in lib/proxy-core.js). */
 'use strict';
 const http = require('http');
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
+const proxy = require('./lib/proxy-core');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 8787);
-const CACHE_TTL_MS = Number(process.env.CACHE_TTL_MS || 60000);
 
 function loadEnvFile(file) {
   try {
@@ -34,12 +35,6 @@ function loadEnvFile(file) {
 loadEnvFile(path.join(ROOT, '..', '.env'));
 loadEnvFile(path.join(ROOT, '.env'));
 
-const API_KEY = (process.env.COINGECKO_API_KEY || '').trim();
-const PLAN = (process.env.COINGECKO_PLAN || 'analyst').toLowerCase();
-const UPSTREAM = PLAN === 'demo'
-  ? { host: 'api.coingecko.com', header: 'x-cg-demo-api-key' }
-  : { host: 'pro-api.coingecko.com', header: 'x-cg-pro-api-key' };
-
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -51,51 +46,19 @@ const MIME = {
   '.ico': 'image/x-icon'
 };
 
-const cache = new Map(); // url -> { at, status, contentType, body }
-
-function proxyApi(req, res, url) {
-  if (!API_KEY) {
-    res.writeHead(503, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'COINGECKO_API_KEY not configured on server' }));
-    return;
-  }
-  const upstreamPath = '/api/v3' + url.pathname.replace(/^\/api/, '') + url.search;
-  const hit = cache.get(upstreamPath);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
-    res.writeHead(hit.status, { 'content-type': hit.contentType, 'x-radar-cache': 'hit' });
-    res.end(hit.body);
-    return;
-  }
-  const headers = { accept: 'application/json' };
-  headers[UPSTREAM.header] = API_KEY;
-  const upReq = https.request(
-    { host: UPSTREAM.host, path: upstreamPath, method: 'GET', headers: headers },
-    function (upRes) {
-      const chunks = [];
-      upRes.on('data', function (c) { chunks.push(c); });
-      upRes.on('end', function () {
-        const body = Buffer.concat(chunks);
-        const contentType = upRes.headers['content-type'] || 'application/json';
-        if (upRes.statusCode >= 200 && upRes.statusCode < 300) {
-          cache.set(upstreamPath, { at: Date.now(), status: upRes.statusCode, contentType: contentType, body: body });
-        }
-        res.writeHead(upRes.statusCode, { 'content-type': contentType, 'x-radar-cache': 'miss' });
-        res.end(body);
-      });
-    }
-  );
-  upReq.on('error', function (err) {
-    res.writeHead(502, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Upstream request failed: ' + err.message }));
-  });
-  upReq.end();
-}
-
 function serveStatic(req, res, url) {
-  let rel = decodeURIComponent(url.pathname);
+  let rel;
+  try {
+    rel = decodeURIComponent(url.pathname);
+  } catch (e) {
+    res.writeHead(400, { 'content-type': 'text/plain' });
+    res.end('Bad request');
+    return;
+  }
   if (rel === '/') rel = '/index.html';
   const filePath = path.normalize(path.join(ROOT, rel));
-  if (!filePath.startsWith(ROOT) || path.basename(filePath).startsWith('.env')) {
+  const base = path.basename(filePath);
+  if (!filePath.startsWith(ROOT) || base === '.env' || base.startsWith('.env.')) {
     res.writeHead(403, { 'content-type': 'text/plain' });
     res.end('Forbidden');
     return;
@@ -111,56 +74,48 @@ function serveStatic(req, res, url) {
   });
 }
 
-const rpcCache = new Map(); // request body -> { at, body }
-
-function proxyRpc(req, res) {
-  const chunks = [];
-  req.on('data', function (c) { chunks.push(c); });
-  req.on('end', function () {
-    const body = Buffer.concat(chunks).toString('utf8');
-    const hit = rpcCache.get(body);
-    if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
-      res.writeHead(200, { 'content-type': 'application/json', 'x-radar-cache': 'hit' });
-      res.end(hit.body);
-      return;
-    }
-    const upReq = https.request(
-      { host: 'api.mainnet-beta.solana.com', path: '/', method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' } },
-      function (upRes) {
-        const out = [];
-        upRes.on('data', function (c) { out.push(c); });
-        upRes.on('end', function () {
-          const respBody = Buffer.concat(out);
-          if (upRes.statusCode >= 200 && upRes.statusCode < 300) {
-            rpcCache.set(body, { at: Date.now(), body: respBody });
-          }
-          res.writeHead(upRes.statusCode, { 'content-type': 'application/json', 'x-radar-cache': 'miss' });
-          res.end(respBody);
-        });
-      }
-    );
-    upReq.on('error', function (err) {
-      res.writeHead(502, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { message: 'Solana RPC upstream failed: ' + err.message } }));
-    });
-    upReq.end(body);
-  });
+function routeApi(req, res, url) {
+  const pathname = url.pathname;
+  if (pathname === '/api/rpc') {
+    proxy.handleRpc(req, res);
+    return;
+  }
+  if (pathname === '/api/ping') {
+    proxy.handleCoinGecko(req, res, 'ping');
+    return;
+  }
+  if (pathname === '/api/coins/markets') {
+    proxy.handleCoinGecko(req, res, 'markets');
+    return;
+  }
+  if (pathname === '/api/search/trending') {
+    proxy.handleCoinGecko(req, res, 'trending');
+    return;
+  }
+  const coinMatch = pathname.match(/^\/api\/coins\/([^/]+)$/);
+  if (coinMatch) {
+    proxy.handleCoinGecko(req, res, 'coin', decodeURIComponent(coinMatch[1]));
+    return;
+  }
+  res.writeHead(404, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify({ error: 'Unsupported API route' }));
 }
 
 const server = http.createServer(function (req, res) {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/healthz') {
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, keyConfigured: Boolean(API_KEY), plan: PLAN, cacheEntries: cache.size }));
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(proxy.getStatus()));
     return;
   }
-  if (url.pathname.startsWith('/api/')) { proxyApi(req, res, url); return; }
-  if (url.pathname === '/rpc' && req.method === 'POST') { proxyRpc(req, res); return; }
+  if (url.pathname.startsWith('/api/')) { routeApi(req, res, url); return; }
+  if (url.pathname === '/rpc' && req.method === 'POST') { proxy.handleRpc(req, res); return; }
   serveStatic(req, res, url);
 });
 
 server.listen(PORT, function () {
+  const status = proxy.getStatus();
   console.log('Solana Long-Tail Radar: http://localhost:' + PORT +
-    '  (CoinGecko plan: ' + PLAN + ', key configured: ' + (API_KEY ? 'yes' : 'NO — sample mode') +
-    ', cache TTL: ' + CACHE_TTL_MS + 'ms)');
+    '  (CoinGecko plan: ' + status.plan + ', key configured: ' +
+    (status.keyConfigured ? 'yes' : 'NO — sample mode') + ')');
 });

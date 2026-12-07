@@ -1,0 +1,6 @@
+# Local-only files are not part of the public deployment.
+.env
+.env.*
+server.js
+tests
+BUILD-NOTES.md
