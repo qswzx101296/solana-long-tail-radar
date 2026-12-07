@@ -3,8 +3,9 @@
   'use strict';
   var L = window.RadarLogic;
 
-  /* Browser config carries NO API key. All CoinGecko calls go through the local
-     proxy (server.js), which injects the key server-side from .env. */
+  /* Browser config carries NO API key. All CoinGecko calls go through the
+     server-side proxy (local server.js or Vercel /api functions), which injects
+     the key from server environment variables. */
   function resolveConfig() {
     var c = window.RADAR_CONFIG || {};
     return {
@@ -71,7 +72,7 @@
   }
 
   function loadData() {
-    setStatus('Loading live CoinGecko data via local proxy…');
+    setStatus('Loading live CoinGecko data via server-side proxy…');
     var markets = cgFetch('/coins/markets?vs_currency=usd&category=solana-ecosystem&order=market_cap_desc&per_page=250&page=1&sparkline=true&price_change_percentage=24h');
     var trending = cgFetch('/search/trending').catch(function () { return null; });
     return Promise.all([markets, trending]).then(function (pair) {
@@ -249,8 +250,8 @@
   }
 
   function fetchSupply(mint) {
-    // Prefer the same-origin proxy (/rpc); fall back to the public RPC endpoint directly.
-    return rpcCall('/rpc', mint).catch(function () { return rpcCall(cfg.solanaRpcUrl, mint); });
+    // Prefer the same-origin proxy (/api/rpc); fall back to the public RPC endpoint directly.
+    return rpcCall('/api/rpc', mint).catch(function () { return rpcCall(cfg.solanaRpcUrl, mint); });
   }
 
   function selectToken(id, scroll) {
