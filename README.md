@@ -8,6 +8,8 @@ token supply. Built for the CoinGecko × Superteam **Long Tail** hackathon
 Data provided by [CoinGecko](https://www.coingecko.com). On-chain supply data is
 read from Solana mainnet JSON-RPC.
 
+**Live demo:** https://solana-long-tail-radar.vercel.app
+
 ## What it does
 
 - **Long-tail discovery** — loads the Solana-ecosystem category from CoinGecko
